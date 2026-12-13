@@ -1,0 +1,390 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>나만의 이미지 모음</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;min-height:100vh;
+ font-family:Arial,sans-serif;
+ color:#775486;
+ background:linear-gradient(135deg,#ffd6eb,#e4d5ff,#d0f4ff,#ffe3f4);
+ background-attachment:fixed;
+}
+main{max-width:1200px;margin:auto;padding:24px}
+header{text-align:center;padding:24px 0}
+h1{font-size:clamp(24px,5vw,38px);margin:10px}
+.subtitle{letter-spacing:4px;font-size:12px}
+.panel{
+ background:#ffffffb5;
+ border:1px solid white;
+ border-radius:22px;padding:18px;
+ margin-bottom:18px;
+ box-shadow:0 8px 30px #a87eb51c;
+ backdrop-filter:blur(15px)
+}
+button,input,select{
+ font:inherit;border:0;border-radius:12px;
+ padding:12px;margin:4px;color:#775486
+}
+button{
+ cursor:pointer;background:linear-gradient(120deg,#ed9dc9,#b5a0ed);
+ color:white;font-weight:bold
+}
+button:disabled{opacity:.5;cursor:default}
+input,select{background:white;max-width:100%}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center}
+#search{flex:1;min-width:140px}
+#gallery{
+ display:grid;
+ grid-template-columns:repeat(auto-fill,minmax(160px,1fr));
+ gap:15px
+}
+.photo{
+ background:#ffffffc9;border-radius:18px;
+ overflow:hidden;padding:10px;
+ box-shadow:0 5px 20px #9c75b51a
+}
+.photo img{
+ width:100%;aspect-ratio:1;
+ object-fit:cover;border-radius:12px;cursor:pointer
+}
+.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.photo button{padding:8px;font-size:12px}
+progress{width:100%;accent-color:#d99bdb}
+#status{font-size:14px;overflow-wrap:anywhere}
+dialog{
+ border:0;border-radius:20px;
+ background:#fff0fa;max-width:95vw;
+ text-align:center
+}
+dialog img{max-width:85vw;max-height:75vh;object-fit:contain}
+dialog::backdrop{background:#30243bbd}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>♡ 나만의 이미지 모음 ♡</h1>
+<div class="subtitle">MY PRIVATE GALLERY</div>
+</header>
+
+<section class="panel">
+<button id="login">Google 계정 연결</button>
+<button id="logout" hidden>연결 해제</button>
+<p id="status">구글 계정을 연결해 주세요.</p>
+<div id="storage">Google Drive 저장공간</div>
+<progress id="usage" value="0" max="100"></progress>
+</section>
+
+<section class="panel">
+<div class="toolbar">
+<input id="search" placeholder="이미지 검색...">
+<select id="filter">
+<option value="">전체</option>
+<option value="favorite">♡ 즐겨찾기</option>
+</select>
+</div>
+<div class="toolbar">
+<input id="category" placeholder="카테고리 이름">
+<button id="upload" disabled>＋ 사진 추가</button>
+<button id="refresh" disabled>새로고침</button>
+<input type="file" id="files" accept="image/*" multiple hidden>
+</div>
+</section>
+
+<div id="gallery"></div>
+
+<dialog id="viewer">
+<img id="largeImage" alt="이미지 미리보기">
+<br><button id="closeViewer">닫기</button>
+</dialog>
+</main>
+
+<script>
+const CLIENT_ID =
+"908692472059-ifn8jjcqgtqjnenj4bkqjio517uv0rch.apps.googleusercontent.com";
+
+const SCOPE="https://www.googleapis.com/auth/drive.file";
+const BASE="https://www.googleapis.com/drive/v3";
+const $=id=>document.getElementById(id);
+
+let token="";
+let images=[];
+let folder="";
+let urls=[];
+let busy=false;
+
+function status(message){
+ $("status").textContent=message;
+}
+
+function error(e){
+ status("오류: "+e.message);
+}
+
+async function api(path,options={}){
+ if(!token) throw new Error("Google 계정을 연결해 주세요.");
+ const response=await fetch(path,{
+ ...options,
+ headers:{
+ ...(options.headers||{}),
+ Authorization:"Bearer "+token
+ }
+ });
+ if(response.status===401){
+ throw new Error("연결 시간이 만료됐어요. Google 계정을 다시 연결해 주세요.");
+ }
+ if(!response.ok){
+ throw new Error("Google Drive 요청 실패 ("+response.status+")");
+ }
+ return response;
+}
+
+async function listFiles(q,fields){
+ let result=[],pageToken="";
+ do{
+ const params=new URLSearchParams({
+ q,fields:"nextPageToken,files("+fields+")",
+ pageSize:"100"
+ });
+ if(pageToken)params.set("pageToken",pageToken);
+ const data=await(await api(BASE+"/files?"+params)).json();
+ result.push(...(data.files||[]));
+ pageToken=data.nextPageToken||"";
+ }while(pageToken);
+ return result;
+}
+
+async function getFolder(){
+ const found=await listFiles(
+ "trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='gallery' and value='private' }",
+ "id,name"
+ );
+ if(found.length)return found[0].id;
+ const data=await(await api(BASE+"/files",{
+ method:"POST",
+ headers:{"Content-Type":"application/json"},
+ body:JSON.stringify({
+ name:"나만의 이미지 모음",
+ mimeType:"application/vnd.google-apps.folder",
+ appProperties:{gallery:"private"}
+ })
+ })).json();
+ return data.id;
+}
+
+async function quota(){
+ try{
+ const data=await(await api(
+ BASE+"/about?fields=storageQuota"
+ )).json();
+ const q=data.storageQuota;
+ const gb=n=>(Number(n)/1073741824).toFixed(2);
+ $("storage").textContent=q.limit
+ ?`Google 저장공간: ${gb(q.usage)} / ${gb(q.limit)} GB`
+ :`Google 저장공간: ${gb(q.usage)} GB 사용`;
+ $("usage").value=q.limit
+ ?Number(q.usage)/Number(q.limit)*100:0;
+ }catch{
+ $("storage").textContent="저장공간 정보를 불러올 수 없습니다.";
+ }
+}
+
+async function load(){
+ status("사진을 불러오는 중...");
+ images=await listFiles(
+ "'"+folder+"' in parents and trashed = false and mimeType contains 'image/'",
+ "id,name,mimeType,starred,appProperties"
+ );
+ const selected=$("filter").value;
+ $("filter").replaceChildren(
+ new Option("전체",""),
+ new Option("♡ 즐겨찾기","favorite")
+ );
+ const categories=new Set(images.map(
+ f=>f.appProperties?.category||"미분류"
+ ));
+ categories.forEach(c=>{
+ $("filter").add(new Option(c,"cat:"+c));
+ });
+ $("filter").value=selected;
+ if($("filter").selectedIndex<0)$("filter").value="";
+ await render();
+ await quota();
+ status("Google Drive 연결 완료 · 사진 "+images.length+"장");
+}
+
+async function blobFor(file){
+ return (await api(
+ BASE+"/files/"+file.id+"?alt=media"
+ )).blob();
+}
+
+let renderVersion=0;
+
+async function render(){
+ const version=++renderVersion;
+ urls.forEach(URL.revokeObjectURL);
+ urls=[];
+ $("gallery").replaceChildren();
+
+ const query=$("search").value.toLowerCase();
+ const filter=$("filter").value;
+
+ const filtered=images.filter(f=>
+ f.name.toLowerCase().includes(query)&&
+ (!filter||
+ (filter==="favorite"&&f.starred)||
+ filter==="cat:"+(f.appProperties?.category||"미분류"))
+ );
+
+ if(!filtered.length){
+ $("gallery").textContent="아직 표시할 사진이 없어요 ♡";
+ return;
+ }
+
+ for(const file of filtered){
+ if(version!==renderVersion)return;
+ const card=document.createElement("article");
+ card.className="photo";
+ const img=document.createElement("img");
+ img.alt=file.name;
+ const name=document.createElement("p");
+ name.className="name";
+ name.textContent=file.name;
+ const favorite=document.createElement("button");
+ favorite.textContent=file.starred?"♥":"♡";
+ favorite.onclick=async()=>{
+ try{
+ await api(BASE+"/files/"+file.id,{
+ method:"PATCH",
+ headers:{"Content-Type":"application/json"},
+ body:JSON.stringify({starred:!file.starred})
+ });
+ file.starred=!file.starred;
+ await render();
+ }catch(e){error(e)}
+ };
+ const download=document.createElement("button");
+ download.textContent="저장";
+ download.onclick=async()=>{
+ try{
+ const url=URL.createObjectURL(await blobFor(file));
+ const a=document.createElement("a");
+ a.href=url;a.download=file.name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }catch(e){error(e)}
+ };
+ card.append(img,name,favorite,download);
+ $("gallery").append(card);
+ try{
+ const blob=await blobFor(file);
+ if(version!==renderVersion)return;
+ const url=URL.createObjectURL(blob);
+ urls.push(url);
+ img.src=url;
+ img.onclick=()=>{
+ $("largeImage").src=url;
+ $("viewer").showModal();
+ };
+ }catch{
+ img.alt="이미지를 불러올 수 없어요";
+ }
+ }
+}
+
+$("login").onclick=()=>{
+ if(!window.google){
+ status("Google 로그인 모듈을 불러오는 중이에요. 잠시 후 다시 눌러 주세요.");
+ return;
+ }
+ const client=google.accounts.oauth2.initTokenClient({
+ client_id:CLIENT_ID,
+ scope:SCOPE,
+ callback:async response=>{
+ if(response.error){
+ status("Google 연결 실패: "+response.error);
+ return;
+ }
+ token=response.access_token;
+ $("logout").hidden=false;
+ try{
+ folder=await getFolder();
+ $("upload").disabled=false;
+ $("refresh").disabled=false;
+ await load();
+ }catch(e){error(e)}
+ },
+ error_callback:()=>status("로그인 창이 닫혔거나 연결하지 못했어요.")
+ });
+ client.requestAccessToken({prompt:""});
+};
+
+$("logout").onclick=()=>{
+ if(token)google.accounts.oauth2.revoke(token);
+ token="";folder="";images=[];
+ renderVersion++;
+ urls.forEach(URL.revokeObjectURL);
+ urls=[];
+ $("gallery").replaceChildren();
+ $("upload").disabled=true;
+ $("refresh").disabled=true;
+ $("logout").hidden=true;
+ $("usage").value=0;
+ $("storage").textContent="Google Drive 저장공간";
+ if($("viewer").open)$("viewer").close();
+ $("largeImage").removeAttribute("src");
+ status("Google 계정 연결이 해제됐어요.");
+};
+
+$("upload").onclick=()=>$("files").click();
+
+$("files").onchange=async()=>{
+ if(busy)return;
+ busy=true;
+ $("upload").disabled=true;
+ const files=Array.from($("files").files);
+ const category=$("category").value.trim()||"미분류";
+ let count=0;
+ try{
+ for(const file of files){
+ if(!file.type.startsWith("image/"))continue;
+ status(`사진 업로드 중 (${count+1}/${files.length})`);
+ const form=new FormData();
+ form.append("metadata",new Blob([
+ JSON.stringify({
+ name:file.name,
+ parents:[folder],
+ mimeType:file.type,
+ appProperties:{category}
+ })
+ ],{type:"application/json"}));
+ form.append("file",file);
+ await api(
+ "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+ {method:"POST",body:form}
+ );
+ count++;
+ }
+ await load();
+ }catch(e){
+ error(e);
+ }finally{
+ busy=false;
+ $("upload").disabled=!token;
+ $("files").value="";
+ }
+};
+
+$("search").oninput=render;
+$("filter").onchange=render;
+$("refresh").onclick=()=>load().catch(error);
+$("closeViewer").onclick=()=>$("viewer").close();
+</script>
+</body>
+</html>
