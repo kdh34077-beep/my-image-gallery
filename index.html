@@ -1,5 +1,1256 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>나만의 이미지 모음</title><script src="https://accounts.google.com/gsi/client" async defer></script><style>
-*{box-sizing:border-box}body{margin:0;background:#100d20;color:#f8eaff;font:15px system-ui,sans-serif;min-height:100vh}body:before{content:'';position:fixed;inset:-35%;z-index:-2;background:radial-gradient(ellipse at 25% 25%,#bd368d88,transparent 35%),radial-gradient(ellipse at 70% 45%,#7953dbaa,transparent 35%),radial-gradient(ellipse at 40% 85%,#238ba888,transparent 32%);filter:blur(35px);animation:aurora 18s ease-in-out infinite alternate}@keyframes aurora{to{transform:translate(8%,5%) rotate(15deg)}}#stars{position:fixed;inset:0;pointer-events:none;z-index:-1}#stars i{position:absolute;background:white;border-radius:50%;width:2px;height:2px;animation:twinkle 4s infinite alternate}@keyframes twinkle{from{opacity:.15}to{opacity:.85}}main{max-width:1200px;margin:auto;padding:24px}header{text-align:center;padding:24px 0}h1{font-size:clamp(24px,5vw,38px);margin:8px;text-shadow:0 0 25px #ed8ce9}.subtitle{letter-spacing:5px;color:#cbb6ed;font-size:11px}.panel{background:#ffffff10;border:1px solid #e6c4ff40;border-radius:22px;padding:16px;margin-bottom:16px;backdrop-filter:blur(18px);box-shadow:0 8px 30px #0003}button,input,select{font:inherit;border:1px solid #e6c4ff40;border-radius:12px;padding:12px;color:inherit;background:#ffffff12}button{cursor:pointer}button:disabled{opacity:.4;cursor:default}button.primary{background:linear-gradient(120deg,#b7479b,#7955c8);font-weight:bold}select option{background:#241a38}input{min-width:0;max-width:100%}input::placeholder{color:#c6b5d6}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.toolbar input{flex:1}progress{width:100%;height:7px;accent-color:#e5a2ed}#gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}.photo{position:relative;border:1px solid #e6c4ff50;border-radius:16px;overflow:hidden;background:#ffffff0e;aspect-ratio:1}.photo img{width:100%;height:100%;object-fit:cover;cursor:pointer}.photo button{position:absolute;right:8px;border-radius:50%;width:36px;height:36px;padding:0;background:#1a1129bb;backdrop-filter:blur(8px);font-size:20px}.favorite{top:8px;color:#ffb5e9}.download{bottom:8px}dialog{background:#21172f;color:white;border:1px solid #b98ad0;border-radius:20px;max-width:95vw;text-align:center}dialog img{max-width:85vw;max-height:75vh;object-fit:contain}dialog::backdrop{background:#080611dd}#status{overflow-wrap:anywhere;color:#e5d4f5}#notice{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#402452;border:1px solid #d6a6ef;border-radius:14px;padding:12px;z-index:5;max-width:90vw} [hidden]{display:none!important}@media(max-width:600px){main{padding:12px}#gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}
-</style></head><body><div id="stars" aria-hidden="true"></div><main><header><h1>♡ 나만의 이미지 모음 ♡</h1><div class="subtitle">AURORA GALLERY</div></header><section class="panel"><div class="toolbar"><button class="primary" id="login">Google 계정 연결</button><button id="logout" hidden>연결 해제</button></div><p id="status" role="status">구글 계정을 연결해 주세요.</p><div id="storage">Google Drive 저장공간</div><progress id="usage" max="100" value="0"></progress></section><section class="panel"><div class="toolbar"><input id="category" placeholder="카테고리 이름"><button class="primary" id="upload" disabled>＋ 사진 추가</button><button id="refresh" disabled>↻ 새로고침</button><input id="files" type="file" accept="image/*" multiple hidden></div><div class="toolbar" style="margin-top:10px"><select id="filter"><option value="">전체</option><option value="favorite">♡ 즐겨찾기</option></select></div><div id="uploadProgress" hidden><p id="uploadText"></p><progress id="uploadBar" max="100" value="0"></progress></div></section><div id="gallery"></div><dialog id="viewer"><img id="largeImage" alt="사진"><br><button id="closeViewer">닫기</button></dialog></main><div id="notice" role="status" hidden></div><script>
-const CLIENT_ID='908692472059-ifn8jjcqgtqjnenj4bkqjio517uv0rch.apps.googleusercontent.com',SCOPE='https://www.googleapis.com/auth/drive.file',BASE='https://www.googleapis.com/drive/v3',KEY='aurora-session-v1',$=id=>document.getElementById(id);let token='',expiry=0,folder='',images=[],urls=[],version=0,busy=false,noticeTimer;for(let i=0;i<65;i++){let s=document.createElement('i');s.style.cssText=`left:${i*73%100}%;top:${i*47%100}%;animation-delay:${i%7}s`;$('stars').append(s)}function status(t){$('status').textContent=t}function notice(t){$('notice').textContent=t;$('notice').hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').hidden=true,4500)}function error(e){status('오류: '+e.message)}function clearSession(){token='';expiry=0;try{sessionStorage.removeItem(KEY)}catch{} $('login').hidden=false;$('logout').hidden=true;$('upload').disabled=true;$('refresh').disabled=true;folder='';images=[];version++;urls.forEach(URL.revokeObjectURL);urls=[];$('gallery').replaceChildren();if($('viewer').open)$('viewer').close();$('largeImage').removeAttribute('src');$('usage').value=0;$('storage').textContent='Google Drive 저장공간'}async function api(url,opts={}){if(!token||Date.now()>=expiry){clearSession();throw Error('인증 시간이 만료됐어요. 다시 연결해 주세요.')}let r=await fetch(url,{...opts,headers:{...opts.headers,Authorization:'Bearer '+token}});if(r.status===401){clearSession();throw Error('Google 계정을 다시 연결해 주세요.')}if(!r.ok)throw Error('Drive 요청 실패 ('+r.status+')');return r}async function list(q,fields){let all=[],p='';do{let x=new URLSearchParams({q,fields:'nextPageToken,files('+fields+')',pageSize:'100'});if(p)x.set('pageToken',p);let d=await(await api(BASE+'/files?'+x)).json();all.push(...(d.files||[]));p=d.nextPageToken||''}while(p);return all}async function getFolder(){let a=await list("trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='gallery' and value='private' }",'id');if(a.length)return a[0].id;return (await(await api(BASE+'/files',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'나만의 이미지 모음',mimeType:'application/vnd.google-apps.folder',appProperties:{gallery:'private'}})})).json()).id}async function quota(){try{let q=(await(await api(BASE+'/about?fields=storageQuota')).json()).storageQuota;let gb=n=>(Number(n)/1073741824).toFixed(2);$('storage').textContent='Google 저장공간: '+gb(q.usage)+(q.limit?' / '+gb(q.limit):'')+' GB';$('usage').value=q.limit?100*Number(q.usage)/Number(q.limit):0}catch{}}const fields='id,name,mimeType,starred,appProperties';async function load(){images=await list("'"+folder+"' in parents and trashed = false and mimeType contains 'image/'",fields);filters();render();await quota();if(token)status('Google Drive 연결 완료 · 사진 '+images.length+'장')}function filters(){let s=$('filter').value;$('filter').replaceChildren(new Option('전체',''),new Option('♡ 즐겨찾기','favorite'));for(let c of new Set(images.map(f=>f.appProperties?.category||'미분류')))$('filter').add(new Option(c,'cat:'+c));$('filter').value=s;if($('filter').selectedIndex<0)$('filter').value=''}async function blob(f){return (await api(BASE+'/files/'+f.id+'?alt=media')).blob()}function render(){let v=++version;urls.forEach(URL.revokeObjectURL);urls=[];$('gallery').replaceChildren();let s=$('filter').value;let shown=images.filter(f=>!s||s==='favorite'&&f.starred||s==='cat:'+(f.appProperties?.category||'미분류'));if(!shown.length){$('gallery').textContent='아직 표시할 사진이 없어요 ♡';return}for(let f of shown){let card=document.createElement('article'),img=document.createElement('img'),fav=document.createElement('button'),down=document.createElement('button');card.className='photo';img.alt='갤러리 사진';img.loading='lazy';fav.className='favorite';fav.textContent=f.starred?'♥':'♡';fav.setAttribute('aria-label','즐겨찾기');down.className='download';down.textContent='↓';down.setAttribute('aria-label','원본 저장');fav.onclick=async()=>{fav.disabled=true;try{await api(BASE+'/files/'+f.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({starred:!f.starred})});f.starred=!f.starred;fav.textContent=f.starred?'♥':'♡';if(s==='favorite')render()}catch(e){error(e)}finally{fav.disabled=false}};down.onclick=async()=>{try{let u=URL.createObjectURL(await blob(f)),a=document.createElement('a');a.href=u;a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000)}catch(e){error(e)}};card.append(img,fav,down);$('gallery').append(card);blob(f).then(b=>{if(v!==version)return;let u=URL.createObjectURL(b);urls.push(u);img.src=u;img.onclick=()=>{$('largeImage').src=u;$('viewer').showModal()}}).catch(()=>{img.alt='사진 불러오기 실패'})}}async function connect(){status('연결 중...');$('login').hidden=true;$('logout').hidden=false;try{folder=await getFolder();await load();$('upload').disabled=false;$('refresh').disabled=false}catch(e){clearSession();error(e)}}$('login').onclick=()=>{if(!window.google){status('잠시 후 다시 눌러 주세요.');return}google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:SCOPE,callback:r=>{if(r.error){status('연결 실패: '+r.error);return}token=r.access_token;expiry=Date.now()+Number(r.expires_in||3600)*1000-30000;try{sessionStorage.setItem(KEY,JSON.stringify({token,expiry}))}catch{}connect()},error_callback:()=>status('로그인 창이 닫혔어요.')}).requestAccessToken({prompt:''})};$('logout').onclick=()=>{let t=token;clearSession();if(t&&window.google)google.accounts.oauth2.revoke(t);status('연결 해제 완료')};$('upload').onclick=()=>$('files').click();$('files').onchange=async()=>{if(busy)return;let files=Array.from($('files').files).filter(f=>f.type.startsWith('image/'));if(!files.length)return;busy=true;$('upload').disabled=true;$('refresh').disabled=true;$('uploadProgress').hidden=false;$('uploadBar').value=0;let n=0;try{for(let f of files){$('uploadText').textContent=`업로드 중 ${n+1} / ${files.length}`;let form=new FormData();form.append('metadata',new Blob([JSON.stringify({name:f.name,parents:[folder],mimeType:f.type,appProperties:{category:$('category').value.trim()||'미분류'}})],{type:'application/json'}));form.append('file',f);let created=await(await api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields='+encodeURIComponent(fields),{method:'POST',body:form})).json();images.unshift(created);n++;$('uploadBar').value=n/files.length*100;filters();$('filter').value='';render()}await quota();if(token)status('Google Drive 연결 완료 · 사진 '+images.length+'장');notice(n+'장 업로드 완료 ♡')}catch(e){error(e);notice(n+'장 저장됨 · 나머지 업로드 실패')}finally{busy=false;$('upload').disabled=!token;$('refresh').disabled=!token;$('files').value='';$('uploadProgress').hidden=true}};$('filter').onchange=render;$('refresh').onclick=()=>load().catch(error);$('closeViewer').onclick=()=>$('viewer').close();try{let s=JSON.parse(sessionStorage.getItem(KEY)||'null');if(s?.token&&s.expiry>Date.now()){token=s.token;expiry=s.expiry;connect()}else sessionStorage.removeItem(KEY)}catch{}
-</script></body></html>
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>나만의 이미지 모음</title>
+
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+
+<style>
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    background: #0d091c;
+    color: #f8eaff;
+    font-family: system-ui, sans-serif;
+}
+
+body::before {
+    content: "";
+    position: fixed;
+    inset: -30%;
+    z-index: -2;
+    background:
+        radial-gradient(ellipse at 20% 25%, #b52d8288, transparent 35%),
+        radial-gradient(ellipse at 75% 40%, #7045cbaa, transparent 35%),
+        radial-gradient(ellipse at 40% 85%, #237b9d88, transparent 35%);
+    filter: blur(40px);
+    animation: aurora 18s ease-in-out infinite alternate;
+}
+
+@keyframes aurora {
+    from {
+        transform: translate(-5%, -3%) rotate(-5deg);
+    }
+    to {
+        transform: translate(8%, 5%) rotate(15deg);
+    }
+}
+
+#stars {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1;
+}
+
+.star {
+    position: absolute;
+    width: 2px;
+    height: 2px;
+    background: white;
+    border-radius: 50%;
+    animation: twinkle 4s infinite alternate;
+}
+
+@keyframes twinkle {
+    from { opacity: 0.1; }
+    to { opacity: 0.9; }
+}
+
+main {
+    max-width: 1200px;
+    margin: auto;
+    padding: 24px;
+}
+
+header {
+    text-align: center;
+    padding: 25px 0;
+}
+
+h1 {
+    font-size: clamp(24px, 5vw, 38px);
+    margin: 10px;
+    color: #ffe0fa;
+    text-shadow: 0 0 25px #ed8ce9;
+}
+
+.subtitle {
+    font-size: 12px;
+    letter-spacing: 5px;
+    color: #cbb6ed;
+}
+
+.panel {
+    padding: 20px;
+    margin-bottom: 18px;
+    border-radius: 22px;
+    border: 1px solid #e6c4ff40;
+    background: #ffffff10;
+    backdrop-filter: blur(18px);
+    box-shadow: 0 8px 30px #0003;
+}
+
+button, input, select {
+    font: inherit;
+    color: #f8eaff;
+    background: #ffffff12;
+    border: 1px solid #e6c4ff40;
+    border-radius: 12px;
+    padding: 12px 16px;
+}
+
+button {
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+button:hover {
+    background: #ffffff25;
+}
+
+button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.primary {
+    background: linear-gradient(120deg, #b7479b, #7955c8);
+    font-weight: bold;
+}
+
+select option {
+    background: #241a38;
+    color: white;
+}
+
+input {
+    min-width: 0;
+    max-width: 100%;
+}
+
+input::placeholder {
+    color: #c6b5d6;
+}
+
+.toolbar {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.toolbar input {
+    flex: 1;
+}
+
+progress {
+    width: 100%;
+    height: 8px;
+    accent-color: #e5a2ed;
+}
+
+#status {
+    color: #e5d4f5;
+    overflow-wrap: anywhere;
+}
+
+#gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 14px;
+}
+
+.photo {
+    position: relative;
+    aspect-ratio: 1;
+    border: 1px solid #e6c4ff50;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #ffffff0e;
+}
+
+.photo img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    cursor: pointer;
+}
+
+.photo button {
+    position: absolute;
+    right: 8px;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 50%;
+    background: #1a1129bb;
+    backdrop-filter: blur(8px);
+    font-size: 20px;
+}
+
+.favorite {
+    top: 8px;
+    color: #ffb5e9;
+}
+
+.download {
+    bottom: 8px;
+}
+
+dialog {
+    background: #21172f;
+    color: white;
+    border: 1px solid #b98ad0;
+    border-radius: 20px;
+    max-width: 95vw;
+    text-align: center;
+}
+
+dialog img {
+    max-width: 85vw;
+    max-height: 75vh;
+    object-fit: contain;
+}
+
+dialog::backdrop {
+    background: #080611dd;
+}
+
+#notice {
+    position: fixed;
+    bottom: 25px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #402452;
+    border: 1px solid #d6a6ef;
+    border-radius: 14px;
+    padding: 15px 25px;
+    z-index: 10;
+    max-width: 90vw;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+@media (max-width: 600px) {
+    main {
+        padding: 12px;
+    }
+
+    #gallery {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        animation: none !important;
+    }
+}
+
+</style>
+</head>
+
+<body>
+
+<div id="stars" aria-hidden="true"></div>
+
+<main>
+
+<header>
+    <h1>♡ 나만의 이미지 모음 ♡</h1>
+    <div class="subtitle">AURORA GALLERY</div>
+</header>
+
+<section class="panel">
+
+    <div class="toolbar">
+        <button id="login" class="primary">
+            Google 계정 연결
+        </button>
+
+        <button id="logout" hidden>
+            연결 해제
+        </button>
+    </div>
+
+    <p id="status">
+        구글 계정을 연결해 주세요.
+    </p>
+
+    <div id="storage">
+        Google Drive 저장공간
+    </div>
+
+    <progress id="usage" max="100" value="0"></progress>
+
+</section>
+
+<section class="panel">
+
+    <div class="toolbar">
+
+        <input
+            id="category"
+            placeholder="카테고리 이름"
+        >
+
+        <button id="upload" class="primary" disabled>
+            ＋ 사진 추가
+        </button>
+
+        <button id="refresh" disabled>
+            ↻ 새로고침
+        </button>
+
+        <input
+            id="files"
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+        >
+
+    </div>
+
+    <div class="toolbar" style="margin-top: 12px">
+
+        <select id="filter">
+            <option value="">전체</option>
+            <option value="favorite">♡ 즐겨찾기</option>
+        </select>
+
+    </div>
+
+    <div id="uploadProgress" hidden>
+        <p id="uploadText"></p>
+        <progress id="uploadBar" max="100" value="0"></progress>
+    </div>
+
+</section>
+
+<div id="gallery"></div>
+
+<dialog id="viewer">
+    <img id="largeImage" alt="사진">
+    <br>
+    <button id="closeViewer">닫기</button>
+</dialog>
+
+</main>
+
+<div id="notice" role="status" hidden></div>
+
+<script>
+
+const CLIENT_ID =
+    "908692472059-ifn8jjcqgtqjnenj4bkqjio517uv0rch.apps.googleusercontent.com";
+
+const SCOPE =
+    "https://www.googleapis.com/auth/drive.file";
+
+const BASE =
+    "https://www.googleapis.com/drive/v3";
+
+const SESSION_KEY = "aurora-gallery-session";
+
+const FIELDS = "id,name,mimeType,starred,appProperties";
+
+const $ = id => document.getElementById(id);
+
+let token = "";
+let expiry = 0;
+let folder = "";
+let images = [];
+let urls = [];
+let renderVersion = 0;
+let busy = false;
+let noticeTimer;
+let tokenClient;
+
+
+// 별빛 효과
+
+for (let i = 0; i < 80; i++) {
+
+    const star = document.createElement("div");
+
+    star.className = "star";
+
+    star.style.left = Math.random() * 100 + "%";
+    star.style.top = Math.random() * 100 + "%";
+    star.style.animationDelay = Math.random() * 5 + "s";
+
+    $("stars").appendChild(star);
+
+}
+
+
+// 상태 표시
+
+function status(message) {
+    $("status").textContent = message;
+}
+
+
+function notice(message) {
+
+    $("notice").textContent = message;
+    $("notice").hidden = false;
+
+    clearTimeout(noticeTimer);
+
+    noticeTimer = setTimeout(() => {
+        $("notice").hidden = true;
+    }, 4000);
+
+}
+
+
+// 로그인 초기화
+
+function initializeGoogle() {
+
+    if (!window.google?.accounts?.oauth2) {
+        return false;
+    }
+
+    tokenClient = google.accounts.oauth2.initTokenClient({
+
+        client_id: CLIENT_ID,
+
+        scope: SCOPE,
+
+        callback: async response => {
+
+            if (response.error) {
+                status("로그인 실패: " + response.error);
+                return;
+            }
+
+            token = response.access_token;
+
+            expiry =
+                Date.now() +
+                Number(response.expires_in || 3600) * 1000
+                - 30000;
+
+            try {
+
+                sessionStorage.setItem(
+                    SESSION_KEY,
+                    JSON.stringify({
+                        token: token,
+                        expiry: expiry
+                    })
+                );
+
+            } catch (error) {
+                console.log(error);
+            }
+
+            await connect();
+
+        },
+
+        error_callback: error => {
+
+            status(
+                "Google 연결 실패: " +
+                (error.type || "로그인 창 오류")
+            );
+
+        }
+
+    });
+
+    return true;
+
+}
+
+
+// Google 로그인
+
+$("login").onclick = () => {
+
+    if (!tokenClient && !initializeGoogle()) {
+
+        status("Google 로그인 준비 중입니다. 잠시 후 다시 눌러 주세요.");
+
+        return;
+
+    }
+
+    tokenClient.requestAccessToken({
+        prompt: "consent"
+    });
+
+};
+
+
+// 연결 정보 초기화
+
+function clearSession() {
+
+    token = "";
+    expiry = 0;
+    folder = "";
+    images = [];
+
+    try {
+        sessionStorage.removeItem(SESSION_KEY);
+    } catch (error) {}
+
+    $("login").hidden = false;
+    $("logout").hidden = true;
+    $("upload").disabled = true;
+    $("refresh").disabled = true;
+
+    renderVersion++;
+
+    if ($("viewer").open) {
+        $("viewer").close();
+    }
+
+    $("largeImage").removeAttribute("src");
+
+    urls.forEach(url => URL.revokeObjectURL(url));
+
+    urls = [];
+
+    $("gallery").replaceChildren();
+
+    $("storage").textContent = "Google Drive 저장공간";
+
+    $("usage").value = 0;
+
+}
+
+
+// Google Drive 요청
+
+async function api(url, options = {}) {
+
+    if (!token || Date.now() >= expiry) {
+
+        clearSession();
+
+        throw new Error("인증 시간이 만료됐어요. 다시 연결해 주세요.");
+
+    }
+
+    const response = await fetch(url, {
+
+        ...options,
+
+        headers: {
+
+            ...options.headers,
+
+            Authorization: "Bearer " + token
+
+        }
+
+    });
+
+    if (response.status === 401) {
+
+        clearSession();
+
+        throw new Error("Google 계정을 다시 연결해 주세요.");
+
+    }
+
+    if (!response.ok) {
+
+        throw new Error(
+            "Google Drive 요청 실패: " + response.status
+        );
+
+    }
+
+    return response;
+
+}
+
+
+// Drive 파일 목록
+
+async function listFiles(query, fields) {
+
+    let result = [];
+    let pageToken = "";
+
+    do {
+
+        const params = new URLSearchParams({
+
+            q: query,
+
+            fields: "nextPageToken,files(" + fields + ")",
+
+            pageSize: "100"
+
+        });
+
+        if (pageToken) {
+            params.set("pageToken", pageToken);
+        }
+
+        const response = await api(
+            BASE + "/files?" + params
+        );
+
+        const data = await response.json();
+
+        result.push(...(data.files || []));
+
+        pageToken = data.nextPageToken || "";
+
+    } while (pageToken);
+
+    return result;
+
+}
+
+
+// 기존 갤러리 폴더 찾기
+
+async function getFolder() {
+
+    const query =
+        "trashed = false and " +
+        "mimeType = 'application/vnd.google-apps.folder' and " +
+        "appProperties has { key='gallery' and value='private' }";
+
+    const folders = await listFiles(query, "id");
+
+    if (folders.length > 0) {
+        return folders[0].id;
+    }
+
+    const response = await api(BASE + "/files", {
+
+        method: "POST",
+
+        headers: {
+            "Content-Type": "application/json"
+        },
+
+        body: JSON.stringify({
+
+            name: "나만의 이미지 모음",
+
+            mimeType: "application/vnd.google-apps.folder",
+
+            appProperties: {
+                gallery: "private"
+            }
+
+        })
+
+    });
+
+    const data = await response.json();
+
+    return data.id;
+
+}
+
+
+// 저장공간 표시
+
+async function updateStorage() {
+
+    try {
+
+        const response = await api(
+            BASE + "/about?fields=storageQuota"
+        );
+
+        const data = await response.json();
+
+        const quota = data.storageQuota;
+
+        const used = Number(quota.usage || 0);
+
+        const total = Number(quota.limit || 0);
+
+        const gb = value =>
+            (value / 1073741824).toFixed(2);
+
+        $("storage").textContent =
+            "Google 저장공간: " +
+            gb(used) +
+            (total ? " / " + gb(total) : "") +
+            " GB";
+
+        $("usage").value =
+            total ? used / total * 100 : 0;
+
+    } catch (error) {
+
+        console.log(error);
+
+    }
+
+}
+
+
+// 카테고리 목록
+
+function updateFilters() {
+
+    const selected = $("filter").value;
+
+    $("filter").replaceChildren(
+
+        new Option("전체", ""),
+
+        new Option("♡ 즐겨찾기", "favorite")
+
+    );
+
+    const categories = new Set(
+
+        images.map(file =>
+            file.appProperties?.category || "미분류"
+        )
+
+    );
+
+    for (const category of categories) {
+
+        $("filter").add(
+            new Option(category, "cat:" + category)
+        );
+
+    }
+
+    $("filter").value = selected;
+
+    if ($("filter").selectedIndex < 0) {
+        $("filter").value = "";
+    }
+
+}
+
+
+// 이미지 가져오기
+
+async function getImage(file) {
+
+    const response = await api(
+        BASE + "/files/" + file.id + "?alt=media"
+    );
+
+    return await response.blob();
+
+}
+
+
+// 사진 표시
+
+function renderGallery() {
+
+    const version = ++renderVersion;
+
+    urls.forEach(url => URL.revokeObjectURL(url));
+
+    urls = [];
+
+    $("gallery").replaceChildren();
+
+    const filter = $("filter").value;
+
+    const visible = images.filter(file => {
+
+        if (!filter) {
+            return true;
+        }
+
+        if (filter === "favorite") {
+            return file.starred;
+        }
+
+        return filter ===
+            "cat:" + (file.appProperties?.category || "미분류");
+
+    });
+
+    if (!visible.length) {
+
+        $("gallery").textContent =
+            "아직 표시할 사진이 없어요 ♡";
+
+        return;
+
+    }
+
+    for (const file of visible) {
+
+        const card = document.createElement("article");
+
+        card.className = "photo";
+
+        const img = document.createElement("img");
+
+        img.alt = "갤러리 사진";
+
+        img.loading = "lazy";
+
+
+        // 즐겨찾기 버튼
+
+        const favorite = document.createElement("button");
+
+        favorite.className = "favorite";
+
+        favorite.textContent = file.starred ? "♥" : "♡";
+
+        favorite.setAttribute("aria-label", "즐겨찾기");
+
+        favorite.onclick = async () => {
+
+            favorite.disabled = true;
+
+            try {
+
+                await api(BASE + "/files/" + file.id, {
+
+                    method: "PATCH",
+
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+
+                    body: JSON.stringify({
+                        starred: !file.starred
+                    })
+
+                });
+
+                file.starred = !file.starred;
+
+                favorite.textContent =
+                    file.starred ? "♥" : "♡";
+
+                if ($("filter").value === "favorite") {
+                    renderGallery();
+                }
+
+            } catch (error) {
+
+                notice(error.message);
+
+            } finally {
+
+                favorite.disabled = false;
+
+            }
+
+        };
+
+
+        // 다운로드 버튼
+
+        const download = document.createElement("button");
+
+        download.className = "download";
+
+        download.textContent = "↓";
+
+        download.setAttribute("aria-label", "사진 저장");
+
+        download.onclick = async () => {
+
+            try {
+
+                const blob = await getImage(file);
+
+                const url = URL.createObjectURL(blob);
+
+                const link = document.createElement("a");
+
+                link.href = url;
+
+                link.download = file.name;
+
+                link.click();
+
+                setTimeout(() => {
+                    URL.revokeObjectURL(url);
+                }, 60000);
+
+            } catch (error) {
+
+                notice(error.message);
+
+            }
+
+        };
+
+
+        // 파일 이름 없이 사진만 표시
+
+        card.append(img, favorite, download);
+
+        $("gallery").appendChild(card);
+
+
+        // 사진 불러오기
+
+        getImage(file).then(blob => {
+
+            if (version !== renderVersion) {
+                return;
+            }
+
+            const url = URL.createObjectURL(blob);
+
+            urls.push(url);
+
+            img.src = url;
+
+            img.onclick = () => {
+
+                $("largeImage").src = url;
+
+                $("viewer").showModal();
+
+            };
+
+        }).catch(() => {
+
+            img.alt = "사진 불러오기 실패";
+
+        });
+
+    }
+
+}
+
+
+// 사진 목록 불러오기
+
+async function loadGallery() {
+
+    images = await listFiles(
+
+        "'" + folder + "' in parents and " +
+        "trashed = false and mimeType contains 'image/'",
+
+        FIELDS
+
+    );
+
+    updateFilters();
+
+    renderGallery();
+
+    await updateStorage();
+
+    if (token) {
+
+        status(
+            "Google Drive 연결 완료 · 사진 " +
+            images.length + "장"
+        );
+
+    }
+
+}
+
+
+// 계정 연결 완료
+
+async function connect() {
+
+    status("Google Drive 연결 중...");
+
+    $("login").hidden = true;
+
+    $("logout").hidden = false;
+
+    try {
+
+        folder = await getFolder();
+
+        await loadGallery();
+
+        $("upload").disabled = false;
+
+        $("refresh").disabled = false;
+
+    } catch (error) {
+
+        clearSession();
+
+        status("연결 오류: " + error.message);
+
+    }
+
+}
+
+
+// 사진 선택
+
+$("upload").onclick = () => {
+
+    $("files").click();
+
+};
+
+
+// 사진 업로드
+
+$("files").onchange = async () => {
+
+    if (busy) {
+        return;
+    }
+
+    const files = Array.from(
+        $("files").files
+    ).filter(file => file.type.startsWith("image/"));
+
+    if (!files.length) {
+        return;
+    }
+
+    busy = true;
+
+    $("upload").disabled = true;
+
+    $("refresh").disabled = true;
+
+    $("uploadProgress").hidden = false;
+
+    $("uploadBar").value = 0;
+
+    let completed = 0;
+
+    const category =
+        $("category").value.trim() || "미분류";
+
+    try {
+
+        for (const file of files) {
+
+            $("uploadText").textContent =
+                "사진 업로드 중... " +
+                (completed + 1) +
+                " / " +
+                files.length;
+
+            const metadata = {
+
+                name: file.name,
+
+                parents: [folder],
+
+                mimeType: file.type,
+
+                appProperties: {
+                    category: category
+                }
+
+            };
+
+            const form = new FormData();
+
+            form.append(
+
+                "metadata",
+
+                new Blob(
+                    [JSON.stringify(metadata)],
+                    { type: "application/json" }
+                )
+
+            );
+
+            form.append("file", file);
+
+            const response = await api(
+
+                "https://www.googleapis.com/upload/drive/v3/files" +
+                "?uploadType=multipart&fields=" +
+                encodeURIComponent(FIELDS),
+
+                {
+
+                    method: "POST",
+
+                    body: form
+
+                }
+
+            );
+
+            const uploaded = await response.json();
+
+            images.unshift(uploaded);
+
+            completed++;
+
+            $("uploadBar").value =
+                completed / files.length * 100;
+
+
+            // 새로고침 없이 업로드한 사진 표시
+
+            updateFilters();
+
+            $("filter").value = "";
+
+            renderGallery();
+
+        }
+
+        await updateStorage();
+
+        if (token) {
+
+            status(
+                "Google Drive 연결 완료 · 사진 " +
+                images.length + "장"
+            );
+
+        }
+
+        notice(
+            "♡ 사진 " + completed + "장 업로드 완료!"
+        );
+
+    } catch (error) {
+
+        status("업로드 오류: " + error.message);
+
+        notice(
+            completed + "장 저장됨 · 나머지 업로드 실패"
+        );
+
+    } finally {
+
+        busy = false;
+
+        $("upload").disabled = !token;
+
+        $("refresh").disabled = !token;
+
+        $("uploadProgress").hidden = true;
+
+        $("files").value = "";
+
+    }
+
+};
+
+
+// 새로고침 버튼
+
+$("refresh").onclick = async () => {
+
+    try {
+
+        await loadGallery();
+
+        notice("사진 목록을 갱신했어요 ♡");
+
+    } catch (error) {
+
+        status(error.message);
+
+    }
+
+};
+
+
+// 카테고리 변경
+
+$("filter").onchange = renderGallery;
+
+
+// 사진 확대 닫기
+
+$("closeViewer").onclick = () => {
+
+    $("viewer").close();
+
+};
+
+
+// 로그아웃
+
+$("logout").onclick = () => {
+
+    const oldToken = token;
+
+    clearSession();
+
+    if (oldToken && window.google?.accounts?.oauth2) {
+
+        google.accounts.oauth2.revoke(
+            oldToken,
+            () => {}
+        );
+
+    }
+
+    status("Google 계정 연결 해제 완료");
+
+};
+
+
+// 새로고침 후 유효한 로그인 복구
+
+try {
+
+    const saved = JSON.parse(
+
+        sessionStorage.getItem(SESSION_KEY) || "null"
+
+    );
+
+    if (
+
+        saved?.token &&
+
+        saved.expiry > Date.now()
+
+    ) {
+
+        token = saved.token;
+
+        expiry = saved.expiry;
+
+        connect();
+
+    } else {
+
+        sessionStorage.removeItem(SESSION_KEY);
+
+    }
+
+} catch (error) {
+
+    console.log(error);
+
+}
+
+</script>
+
+</body>
+</html>
